@@ -2254,33 +2254,14 @@ fn merge_snapshot_dep_info_content(
     Ok(updated)
 }
 
-/// Locate the first line Cargo will parse as rustc dep-info. Cargo recognizes
-/// the first line containing `: `; drive-letter colons and `#` remain literal.
+/// Locate the dependency rule and its insertion point, excluding trailing padding.
 fn first_make_dependency_rule(input: &str) -> Result<FirstMakeRule> {
-    let mut offset = 0usize;
-    for line_with_newline in input.split_inclusive('\n') {
-        let line = line_with_newline
-            .strip_suffix('\n')
-            .unwrap_or(line_with_newline);
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        // Cargo handles rustc's environment records before looking for the
-        // dependency rule. An env value may itself contain `: ` and must not
-        // be mistaken for the Make target/dependency separator.
-        if line.starts_with("# env-dep:") {
-            offset += line_with_newline.len();
-            continue;
-        }
-        if let Some(relative_colon) = line.find(": ") {
-            let colon = offset + relative_colon;
-            let dependency_start = relative_colon + 2;
-            let trimmed_dependencies = line[dependency_start..].trim_end_matches([' ', '\t']);
-            let insertion = offset + dependency_start + trimmed_dependencies.len();
-            return Ok(FirstMakeRule { colon, insertion });
-        }
-        offset += line_with_newline.len();
-    }
-
-    anyhow::bail!("dep-info contains no Make dependency rule")
+    let rule = kache_format::first_dep_info_rule(input)
+        .context("dep-info contains no Make dependency rule")?;
+    Ok(FirstMakeRule {
+        colon: rule.separator,
+        insertion: rule.separator + 2 + rule.dependencies.trim_end_matches([' ', '\t']).len(),
+    })
 }
 
 /// Parse dependency words exactly as Cargo 0.98 / Rust 1.97 does: split on

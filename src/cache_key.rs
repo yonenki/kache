@@ -11277,19 +11277,13 @@ fn read_dep_info_file(dep_file: &Path) -> Result<String> {
 /// dep-info with `# ohm-raw-checksum-paths-v2`. Taking the literal first line
 /// would key the crate on its root file alone and restore stale artifacts.
 pub(crate) fn parse_dep_info(dep_info: &str) -> Vec<std::path::PathBuf> {
-    let line = match dep_info.lines().find(|line| !line.starts_with('#')) {
-        Some(l) => l,
-        None => return vec![],
-    };
-
-    let pos = match line.find(": ") {
-        Some(p) => p,
-        None => return vec![],
+    let Some(rule) = kache_format::first_dep_info_rule(dep_info) else {
+        return Vec::new();
     };
 
     let mut deps = Vec::new();
     let mut current = String::new();
-    let mut chars = line[pos + 2..].chars().peekable();
+    let mut chars = rule.dependencies.chars().peekable();
 
     loop {
         match chars.next() {

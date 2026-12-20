@@ -1898,9 +1898,9 @@ pub fn rebase_depinfo_content(content: &str, from: &Path, to: &Path) -> Option<S
     }
     let from_prefixes = depinfo_prefixes_for_path(from, DepInfoMode::Relativize, cfg!(windows));
     let to_prefixes = depinfo_prefixes_for_path(to, DepInfoMode::Expand, cfg!(windows));
-    let (outputs, _) = content.lines().next()?.split_once(": ")?;
+    let rule = kache_format::first_dep_info_rule(content)?;
     let outputs = rewrite_depinfo_content_with_prefixes_and_sentinel(
-        outputs,
+        rule.targets,
         &from_prefixes,
         DEPINFO_ROOT_SENTINEL,
         DepInfoMode::Relativize,
@@ -4175,6 +4175,21 @@ mod tests {
             rebase_depinfo_content("out: __kache_root__/untrusted.rs\n", &from, &to),
             None
         );
+    }
+
+    #[test]
+    fn rebasing_depinfo_preserves_ohm_checksums_and_rebases_the_make_rule() {
+        let from = Path::new("/donor/debug");
+        let to = Path::new("/consumer/debug");
+        let input = concat!(
+            "# ohm-raw-checksum-paths-v2\r\n",
+            "# env-dep:CFG=value: with colon\r\n",
+            "/donor/debug/lib.rlib: registry/src/lib.rs\r\n",
+            "registry/src/lib.rs:\r\n",
+            "# checksum:blake3=00 file_len:1 registry/src/lib.rs\r\n",
+        );
+        let expected = input.replace("/donor/debug/lib.rlib", "/consumer/debug/lib.rlib");
+        assert_eq!(rebase_depinfo_content(input, from, to), Some(expected));
     }
 
     #[cfg(unix)]

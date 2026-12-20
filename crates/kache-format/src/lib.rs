@@ -6,6 +6,35 @@ use std::path::Path;
 /// Cache-key recipe version written into entry metadata.
 pub const CACHE_KEY_VERSION: u32 = 35;
 
+/// The primary Make rule in a rustc dep-info file.
+pub struct DepInfoRule<'a> {
+    /// Byte offset of the `: ` separator within the whole file.
+    pub separator: usize,
+    pub targets: &'a str,
+    pub dependencies: &'a str,
+}
+
+/// Find the first Make rule, ignoring metadata records. Ohm writes a checksum
+/// format marker before the rule; metadata can itself contain `: `.
+pub fn first_dep_info_rule(input: &str) -> Option<DepInfoRule<'_>> {
+    let mut offset = 0;
+    for raw_line in input.split_inclusive('\n') {
+        let line = raw_line.strip_suffix('\n').unwrap_or(raw_line);
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if !line.starts_with('#')
+            && let Some((targets, dependencies)) = line.split_once(": ")
+        {
+            return Some(DepInfoRule {
+                separator: offset + targets.len(),
+                targets,
+                dependencies,
+            });
+        }
+        offset += raw_line.len();
+    }
+    None
+}
+
 /// Emit kinds represented by the current entry format.
 pub const GATED_EMIT_KINDS: [&str; 8] = [
     "link", "metadata", "obj", "dep-info", "asm", "llvm-ir", "llvm-bc", "mir",
