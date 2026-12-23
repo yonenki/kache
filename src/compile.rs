@@ -230,7 +230,7 @@ pub(crate) fn run_rustc(
     path_normalizer: &crate::path_normalizer::PathNormalizer,
     incremental_mode: IncrementalMode,
     metadata_sink: Option<&mut MetadataSink<'_>>,
-    on_dep_info: Option<&mut dyn FnMut() -> bool>,
+    on_dep_info: Option<&mut dyn FnMut(bool) -> bool>,
     freeze_at_dep_info: bool,
     host_neutral_extra: Option<&[String]>,
 ) -> Result<CompileResult> {
@@ -481,6 +481,8 @@ fn capture_rustc_output(
 
 /// Drain both pipes. `on_dep_info` is asked, when rustc reports its dep-info
 /// written, whether to let the compile go on; `false` stops rustc there.
+/// Its argument says whether the compile can still be stopped: once metadata
+/// was forwarded it runs to its end whatever the answer.
 /// With `freeze_at_dep_info`, rustc is suspended while the caller decides,
 /// so a compile that links cannot have started its linker when it is
 /// stopped: the linker would outlive rustc and write over a restored hit.
@@ -489,7 +491,7 @@ fn capture_rustc_output_with(
     mut stdout: impl Read + Send,
     stderr: impl Read,
     mut metadata_sink: Option<&mut MetadataSink<'_>>,
-    on_dep_info: Option<&mut dyn FnMut() -> bool>,
+    on_dep_info: Option<&mut dyn FnMut(bool) -> bool>,
     freeze_at_dep_info: bool,
 ) -> Result<(ExitStatus, Vec<u8>, CapturedStderr)> {
     let freeze = freeze_at_dep_info.then(|| child.id());
@@ -558,7 +560,7 @@ fn capture_rustc_stderr(
 fn capture_rustc_stderr_with(
     reader: impl Read,
     mut metadata_sink: Option<&mut MetadataSink<'_>>,
-    mut on_dep_info: Option<&mut dyn FnMut() -> bool>,
+    mut on_dep_info: Option<&mut dyn FnMut(bool) -> bool>,
     freeze: Option<u32>,
 ) -> io::Result<CapturedStderr> {
     let mut reader = BufReader::new(reader);
@@ -584,23 +586,25 @@ fn capture_rustc_stderr_with(
             .and_then(|message| message.get("emit"))
             .and_then(|emit| emit.as_str());
         // rustc writes dep-info right after expansion, long before metadata,
-        // so nothing has reached Cargo yet when the caller decides.
+        // so nothing has reached Cargo yet when the caller decides. Ohm's
+        // early metadata is the exception: a crate with dependencies reports
+        // metadata first. Cargo may be building dependents against it by
+        // then, so that compile has to finish.
         if emit == Some("dep-info") {
             if let Some(decide) = on_dep_info.as_deref_mut() {
-                // A compile that must be frozen to be stopped is only asked
-                // about when it could be; otherwise it runs on and keys after.
-                let suspended = crate::compile_freeze::Suspended::new(freeze);
-                if (freeze.is_none() || suspended.is_some()) && !decide() {
-                    if metadata_sink.as_ref().is_some_and(|sink| sink.attempted) {
-                        return Err(io::Error::other(
-                            "cannot stop rustc after metadata delivery was attempted",
-                        ));
+                if metadata_sink.as_ref().is_some_and(|sink| sink.attempted) {
+                    decide(false);
+                } else {
+                    // A compile that must be frozen to be stopped is only asked
+                    // about when it could be; otherwise it runs on and keys after.
+                    let suspended = crate::compile_freeze::Suspended::new(freeze);
+                    if (freeze.is_none() || suspended.is_some()) && !decide(true) {
+                        if let Some(suspended) = suspended {
+                            suspended.keep();
+                        }
+                        captured.stopped = true;
+                        return Ok(captured);
                     }
-                    if let Some(suspended) = suspended {
-                        suspended.keep();
-                    }
-                    captured.stopped = true;
-                    return Ok(captured);
                 }
             }
             if let Some(sink) = metadata_sink.as_deref_mut() {
@@ -1342,65 +1346,82 @@ fi
         }
     }
 
-    #[cfg(unix)]
+    /// Ohm's early metadata: Cargo has the metadata when dep-info finds a hit.
     #[test]
-    fn a_dep_info_stop_after_metadata_delivery_is_an_error_not_a_cache_hit() {
+    fn a_hit_found_after_metadata_delivery_lets_the_compile_finish() {
         let dep_info =
             b"{\"$message_type\":\"artifact\",\"artifact\":\"foo.d\",\"emit\":\"dep-info\"}\n";
         let metadata = b"{\"$message_type\":\"artifact\",\"artifact\":\"libfoo.rmeta\",\"emit\":\"metadata\"}\n";
-        for case in [
-            "immediate-out-of-order",
-            "gated-repeated",
-            "gated-unexposed",
+        let warning = b"late warning\n";
+        for (input, can_stop) in [
+            (
+                [metadata.as_slice(), dep_info, warning].concat(),
+                vec![false],
+            ),
+            (
+                [dep_info.as_slice(), metadata, dep_info, warning].concat(),
+                vec![true, false],
+            ),
         ] {
-            let repeated = case == "gated-repeated";
-            let input = if repeated {
-                [dep_info.as_slice(), metadata, dep_info].concat()
-            } else {
-                [metadata.as_slice(), dep_info].concat()
+            let mut asked = Vec::new();
+            // Goes on while the first answer could stop, then wants to stop.
+            let mut decide = |can_stop: bool| {
+                asked.push(can_stop);
+                can_stop
             };
-            let mut child = Command::new("sh")
-                .args(["-c", "exec sleep 30"])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null())
-                .invocation_spawn()
-                .unwrap();
-            let stdout = child.stdout.take().unwrap();
             let mut writer = Vec::new();
-            let mut ready = || true;
-            let mut sink = if case == "immediate-out-of-order" {
-                MetadataSink::immediate(&mut writer)
-            } else {
-                MetadataSink::after_dep_info(&mut writer, &mut ready)
-            };
-            let mut asked = 0;
-            let mut stop = || {
-                asked += 1;
-                repeated && asked == 1
-            };
-            let result = capture_rustc_output_with(
-                &mut child,
-                stdout,
+            let mut sink = MetadataSink::immediate(&mut writer);
+            let captured = capture_rustc_stderr_with(
                 input.as_slice(),
                 Some(&mut sink),
-                Some(&mut stop),
-                false,
-            );
-            if case == "gated-unexposed" {
-                assert!(result.unwrap().2.stopped);
-                assert!(!sink.attempted);
-                assert!(writer.is_empty());
-            } else {
-                let error = result
-                    .err()
-                    .expect("a visible attempt cannot stop on a hit");
-                assert!(error.is::<MetadataMayBeVisible>());
-                assert!(format!("{error:#}").contains("cannot stop rustc after metadata"));
-                assert_eq!(writer, metadata);
-            }
-            assert!(child.try_wait().unwrap().is_some(), "compiler was reaped");
+                Some(&mut decide),
+                None,
+            )
+            .unwrap();
+            assert!(!captured.stopped);
+            assert_eq!(asked, can_stop);
+            assert_eq!(writer, metadata, "Cargo is told once");
+            assert_eq!(captured.verbatim, input);
+            let undelivered = String::from_utf8(captured.undelivered).unwrap();
+            assert!(!undelivered.contains("\"emit\":\"metadata\""));
+            assert!(undelivered.ends_with("late warning\n"));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dep_info_stop_kills_the_compiler_while_its_metadata_is_withheld() {
+        let dep_info =
+            b"{\"$message_type\":\"artifact\",\"artifact\":\"foo.d\",\"emit\":\"dep-info\"}\n";
+        let metadata = b"{\"$message_type\":\"artifact\",\"artifact\":\"libfoo.rmeta\",\"emit\":\"metadata\"}\n";
+        let input = [metadata.as_slice(), dep_info].concat();
+        let mut child = Command::new("sh")
+            .args(["-c", "exec sleep 30"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .invocation_spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let mut writer = Vec::new();
+        let mut ready = || true;
+        let mut sink = MetadataSink::after_dep_info(&mut writer, &mut ready);
+        let mut stop = |can_stop: bool| {
+            assert!(can_stop);
+            false
+        };
+        let result = capture_rustc_output_with(
+            &mut child,
+            stdout,
+            input.as_slice(),
+            Some(&mut sink),
+            Some(&mut stop),
+            false,
+        );
+        assert!(result.unwrap().2.stopped);
+        assert!(!sink.attempted);
+        assert!(writer.is_empty());
+        assert!(child.try_wait().unwrap().is_some(), "compiler was reaped");
     }
 
     #[cfg(unix)]
@@ -1485,7 +1506,7 @@ fi
         // The child is started right after the line; give it time to exist.
         std::thread::sleep(std::time::Duration::from_millis(100));
         let mut asked = false;
-        let mut stop = || {
+        let mut stop = |_: bool| {
             asked = true;
             false
         };
@@ -1551,7 +1572,7 @@ fi
         fs::remove_file(&ticks).unwrap();
         let (mut child, stdout, stderr) = spawn();
         let mut at_stop = None;
-        let mut stop = || {
+        let mut stop = |_: bool| {
             at_stop = Some(lines());
             false
         };
@@ -1580,7 +1601,7 @@ fi
         let stdout = child.stdout.take().unwrap();
         let stderr = child.stderr.take().unwrap();
         let started = std::time::Instant::now();
-        let mut stop = || false;
+        let mut stop = |_: bool| false;
         let (status, _, captured) =
             capture_rustc_output_with(&mut child, stdout, stderr, None, Some(&mut stop), false)
                 .unwrap();
@@ -1762,7 +1783,7 @@ fi
             asked = true;
             true
         };
-        let mut stop = || false;
+        let mut stop = |_: bool| false;
         let mut sink = Vec::new();
         let captured = capture_rustc_stderr_with(
             input.as_slice(),
@@ -1810,7 +1831,8 @@ fi
         let input = [warning.as_slice(), dep_info, metadata].concat();
         for go_on in [false, true] {
             let mut asked = 0;
-            let mut decide = || {
+            let mut decide = |can_stop: bool| {
+                assert!(can_stop);
                 asked += 1;
                 go_on
             };

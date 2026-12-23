@@ -6904,7 +6904,7 @@ fn adaptive_compile_before_key(
     let mut observed = None;
     let mut lookup_ms = 0_u64;
     let compile_start = std::time::Instant::now();
-    let mut on_dep_info = || {
+    let mut on_dep_info = |can_stop: bool| {
         let Some(dep_info) = emitted_dep_info(ctx.args) else {
             return true;
         };
@@ -6939,10 +6939,13 @@ fn adaptive_compile_before_key(
             false,
         );
         match stored {
-            Ok(Some(_)) => {
+            Ok(Some(_)) if can_stop => {
                 hit_closure = Some((dep_info, tree_guard.clone()));
                 false
             }
+            // Cargo already has this compile's metadata: it finishes, and
+            // its private state stays unqualified, as only a miss qualifies.
+            Ok(Some(_)) => true,
             Ok(None) => {
                 if let Some(fields) = &keyed.outputs.fields {
                     observed = Some((keyed.cache_key, fields.clone()));
@@ -7120,7 +7123,12 @@ fn compile_before_key(
     let mut hit_closure = None;
     let executed = if stop_on_hit {
         let tree = tree_guard.clone();
-        let mut on_dep_info = || {
+        let mut on_dep_info = |can_stop: bool| {
+            // Cargo already has this compile's metadata: it finishes and
+            // keys after, as a compile that is not asked does.
+            if !can_stop {
+                return true;
+            }
             let Some(dep_info) = emitted_dep_info(args) else {
                 return true;
             };

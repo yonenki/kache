@@ -178,11 +178,12 @@ impl RustcCompiler {
     /// [`Self::execute_streaming`], asking `on_dep_info` once rustc has
     /// written the dep-info whether to carry on. `false` stops rustc there:
     /// nothing has reached Cargo yet, and the result is a failed compile
-    /// with no artifacts.
+    /// with no artifacts. Its argument is `false` when Cargo already has the
+    /// metadata; that compile runs to its end whatever the answer.
     pub(crate) fn execute_streaming_until_dep_info(
         &self,
         parsed: &RustcArgs,
-        on_dep_info: &mut dyn FnMut() -> bool,
+        on_dep_info: &mut dyn FnMut(bool) -> bool,
     ) -> Result<CompileResult> {
         self.execute_with_args(
             parsed,
@@ -223,7 +224,7 @@ impl RustcCompiler {
         &self,
         parsed: &RustcArgs,
         isolated_args: &[String],
-        on_dep_info: &mut dyn FnMut() -> bool,
+        on_dep_info: &mut dyn FnMut(bool) -> bool,
     ) -> Result<CompileResult> {
         self.execute_with_args(
             parsed,
@@ -253,7 +254,7 @@ impl RustcCompiler {
         &self,
         parsed: &RustcArgs,
         isolated_args: &[String],
-        on_dep_info: Option<&mut dyn FnMut() -> bool>,
+        on_dep_info: Option<&mut dyn FnMut(bool) -> bool>,
     ) -> Result<CompileResult> {
         let mut stderr = crate::invocation::io::stderr();
         self.execute_with_args(
@@ -313,7 +314,7 @@ impl RustcCompiler {
         skip_remap_override: Option<bool>,
         lane: LinkLane,
         metadata_sink: Option<&mut dyn std::io::Write>,
-        on_dep_info: Option<&mut dyn FnMut() -> bool>,
+        on_dep_info: Option<&mut dyn FnMut(bool) -> bool>,
     ) -> Result<CompileResult> {
         let path_normalizer = self.path_normalizer(parsed);
         let skip_remap = skip_remap_override.unwrap_or_else(|| parsed.skip_path_remap());
