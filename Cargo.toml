@@ -2,7 +2,7 @@
 name = "kache"
 default-run = "kache"
 autobins = false
-version = "2.5.1-textil.3"
+version = "2.5.1-textil.4"
 edition = "2024"
 description = "Compiler cache for Rust, C/C++ and CUDA, with S3, GCS, shared-filesystem and OCI remotes."
 license = "Apache-2.0"

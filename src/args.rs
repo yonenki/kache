@@ -1204,6 +1204,17 @@ impl RustcArgs {
         json_errors && artifacts
     }
 
+    /// Does rustc report this crate's metadata before its dep-info? Ohm's
+    /// early metadata does for a crate with dependencies, so Cargo already
+    /// holds the metadata by the time the dep-info could name a stored entry.
+    pub fn reports_metadata_first(&self) -> bool {
+        !self.externs.is_empty()
+            && self
+                .unstable_flags
+                .iter()
+                .any(|flag| flag == "ohm-early-metadata")
+    }
+
     /// Path of the Cargo-facing rustc dep-info output for this invocation.
     ///
     /// Cargo's normal invocation uses `<out-dir>/<crate><extra>.d`. Explicit

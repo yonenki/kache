@@ -12696,6 +12696,33 @@ fn a_compile_that_reports_its_dep_info_is_stopped_on_a_hit() {
     }
 }
 
+/// Ohm reports the metadata of a crate with dependencies before its dep-info,
+/// too late to stop the compile on a hit, so such a crate is keyed first.
+#[test]
+fn a_compile_that_reports_its_metadata_first_is_keyed_before_it_starts() {
+    let parse = |extra: &[&str]| {
+        let mut argv = vec![
+            "rustc",
+            "--crate-name",
+            "x",
+            "src/lib.rs",
+            "--crate-type",
+            "lib",
+            "--emit=dep-info,metadata",
+            "--error-format=json",
+            "--json=artifacts",
+        ];
+        argv.extend(extra);
+        RustcArgs::parse(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>()).unwrap()
+    };
+    let dependency = ["--extern", "dep=libdep.rmeta"];
+    for early in [&["-Zohm-early-metadata"][..], &["-Z", "ohm-early-metadata"]] {
+        assert!(!stop_on_hit_allowed(&parse(&[early, &dependency].concat())));
+        assert!(stop_on_hit_allowed(&parse(early)));
+    }
+    assert!(stop_on_hit_allowed(&parse(&dependency)));
+}
+
 #[test]
 fn a_rederivation_never_waits_on_a_discovery_flight() {
     let dir = tempfile::tempdir().unwrap();

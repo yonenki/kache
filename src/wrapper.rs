@@ -7276,19 +7276,21 @@ fn compile_before_key(
 /// May this compile start before its key and be stopped on a hit? rustc has
 /// to report its dep-info as a JSON artifact, and must not link: stopping
 /// kills rustc alone, and a linker it had already started could still write
-/// over the restored output.
+/// over the restored output. Nor may it report its metadata first: Cargo holds
+/// that metadata before the dep-info, so the compile could not be stopped. Its
+/// key comes from the pre-pass instead, which ends at expansion.
 ///
 /// On Linux a compile that links qualifies too: it is suspended at its
 /// dep-info while it is keyed, and only offered a stop once Linux shows it
 /// stopped with no child (`compile::capture_rustc_output_with`).
 #[cfg(target_os = "linux")]
 fn stop_on_hit_allowed(args: &RustcArgs) -> bool {
-    args.reports_artifacts()
+    args.reports_artifacts() && !args.reports_metadata_first()
 }
 
 #[cfg(not(target_os = "linux"))]
 fn stop_on_hit_allowed(args: &RustcArgs) -> bool {
-    args.reports_artifacts() && !args.invokes_linker()
+    args.reports_artifacts() && !args.reports_metadata_first() && !args.invokes_linker()
 }
 
 /// The closure the running compile wrote to its dep-info, once rustc has

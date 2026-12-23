@@ -994,7 +994,7 @@ printf 'compiler warning\n' >&2
                     None,
                 );
                 let _scope = InvocationIoScope::enter(io);
-                let mut continue_compile = || true;
+                let mut continue_compile = |_: bool| true;
                 let result = match lane {
                     "portable" => compiler
                         .execute_passthrough_preserving_incremental(&parsed, &parsed.all_args),

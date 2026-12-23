@@ -1553,7 +1553,7 @@ fi
         let (mut child, stdout, stderr) = spawn();
         let done = kill_if_still_running(child.id());
         let mut frozen_progress = None;
-        let mut go_on = || {
+        let mut go_on = |_: bool| {
             std::thread::sleep(std::time::Duration::from_millis(50));
             let before = lines();
             std::thread::sleep(std::time::Duration::from_millis(200));
