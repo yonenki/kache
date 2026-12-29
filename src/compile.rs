@@ -1509,7 +1509,7 @@ fi
             b"{\"$message_type\":\"artifact\",\"artifact\":\"foo.d\",\"emit\":\"dep-info\"}\n";
         let metadata = b"{\"$message_type\":\"artifact\",\"artifact\":\"libfoo.rmeta\",\"emit\":\"metadata\"}\n";
         let diagnostic = b"diagnostic after dep-info\n";
-        for repeated in [false, true] {
+        for (repeated, withheld) in [(false, false), (true, false), (false, true)] {
             let input = if repeated {
                 [dep_info.as_slice(), metadata, dep_info, diagnostic].concat()
             } else {
@@ -1517,7 +1517,7 @@ fi
             };
             let mut writer = Vec::new();
             let mut ready = || true;
-            let mut sink = if repeated {
+            let mut sink = if repeated || withheld {
                 MetadataSink::after_dep_info(&mut writer, &mut ready)
             } else {
                 MetadataSink::immediate(&mut writer)
@@ -1535,6 +1535,12 @@ fi
                 None,
             )
             .unwrap();
+            if withheld {
+                assert!(captured.stopped);
+                assert!(!sink.attempted);
+                assert!(writer.is_empty());
+                continue;
+            }
             assert!(!captured.stopped);
             assert_eq!(writer, metadata);
             assert_eq!(captured.verbatim, input);
