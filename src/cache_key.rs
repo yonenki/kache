@@ -12078,19 +12078,13 @@ fn read_dep_info_file(dep_file: &Path) -> Result<String> {
 /// Format: `target: dep1 dep2 dep3`
 /// Handles `\ ` escaped spaces in paths. Returns sorted paths.
 pub(crate) fn parse_dep_info(dep_info: &str) -> Vec<std::path::PathBuf> {
-    let line = match dep_info.lines().next() {
-        Some(l) => l,
-        None => return vec![],
-    };
-
-    let pos = match line.find(": ") {
-        Some(p) => p,
-        None => return vec![],
+    let Some(rule) = kache_format::first_dep_info_rule(dep_info) else {
+        return Vec::new();
     };
 
     let mut deps = Vec::new();
     let mut current = String::new();
-    let mut chars = line[pos + 2..].chars().peekable();
+    let mut chars = rule.dependencies.chars().peekable();
 
     loop {
         match chars.next() {

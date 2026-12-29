@@ -7479,22 +7479,18 @@ fn store_compiled_before_key(
     stored.or(Ok(exit_code))
 }
 
-/// May this compile start before its key and be stopped on a hit? rustc has
-/// to report its dep-info as a JSON artifact, and must not link: stopping
-/// kills rustc alone, and a linker it had already started could still write
-/// over the restored output.
+/// May this compile start before its key and be stopped on a hit? It has to
+/// report dep-info as a JSON artifact before it can notify Cargo of metadata.
+/// With Ohm's early metadata we instead discover the key before starting a
+/// compile that could hit. A proven miss can still key after compiling.
 ///
-/// On Linux a compile that links qualifies too: it is suspended at its
-/// dep-info while it is keyed, and only offered a stop once Linux shows it
-/// stopped with no child (`compile::capture_rustc_output_with`).
-#[cfg(target_os = "linux")]
+/// Only Linux can suspend a linking compiler and verify it has no child
+/// (`compile::capture_rustc_output_with`). Elsewhere a linker could outlive
+/// the stopped compiler and overwrite the restored output.
 fn stop_on_hit_allowed(args: &RustcArgs) -> bool {
-    args.reports_artifacts()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn stop_on_hit_allowed(args: &RustcArgs) -> bool {
-    args.reports_artifacts() && !args.invokes_linker()
+    !args.reports_metadata_first()
+        && args.reports_artifacts()
+        && (cfg!(target_os = "linux") || !args.invokes_linker())
 }
 
 /// The closure the running compile wrote to its dep-info, once rustc has

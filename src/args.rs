@@ -1246,6 +1246,30 @@ impl RustcArgs {
         json_errors && artifacts
     }
 
+    /// Ohm can notify Cargo before dep-info when an imported crate exposes a
+    /// public API hash. Imports can also be resolved by name via `-L`.
+    pub(crate) fn reports_metadata_first(&self) -> bool {
+        let can_import = !self.externs.is_empty()
+            || self.link_search.iter().any(|path| {
+                path.split_once('=')
+                    .is_none_or(|(kind, _)| matches!(kind, "all" | "crate"))
+            });
+        can_import
+            && self
+                .unstable_flags
+                .iter()
+                .rev()
+                .find_map(|option| {
+                    let (name, value) = option
+                        .split_once('=')
+                        .map_or((option.as_str(), None), |(name, value)| (name, Some(value)));
+                    name.split(['-', '_'])
+                        .eq(["ohm", "early", "metadata"])
+                        .then_some(matches!(value, None | Some("y" | "yes" | "on" | "true")))
+                })
+                .unwrap_or(false)
+    }
+
     /// Path of the Cargo-facing rustc dep-info output for this invocation.
     ///
     /// Cargo's normal invocation uses `<out-dir>/<crate><extra>.d`. Explicit

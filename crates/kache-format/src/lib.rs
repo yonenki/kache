@@ -3,6 +3,35 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
+/// The first Make rule in a rustc dep-info file.
+pub struct DepInfoRule<'a> {
+    /// Byte offset of the `: ` separator within the file.
+    pub separator: usize,
+    pub targets: &'a str,
+    pub dependencies: &'a str,
+}
+
+/// Find the primary rule, skipping rustc's leading `# ` metadata records.
+/// Those records (including Ohm's checksum format marker) are not paths and
+/// may contain `: `. A literal `#` in a path is not a comment.
+pub fn first_dep_info_rule(input: &str) -> Option<DepInfoRule<'_>> {
+    let mut offset = 0;
+    for raw_line in input.split_inclusive('\n') {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        if !line.starts_with("# ")
+            && let Some((targets, dependencies)) = line.split_once(": ")
+        {
+            return Some(DepInfoRule {
+                separator: offset + targets.len(),
+                targets,
+                dependencies,
+            });
+        }
+        offset += raw_line.len();
+    }
+    None
+}
+
 /// Cache-key recipe version written into entry metadata.
 pub const CACHE_KEY_VERSION: u32 = 35;
 
