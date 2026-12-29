@@ -1246,6 +1246,16 @@ impl RustcArgs {
         json_errors && artifacts
     }
 
+    /// Ohm's early-metadata mode can notify Cargo before dep-info, but only
+    /// for a crate with dependencies.
+    pub(crate) fn reports_metadata_first(&self) -> bool {
+        !self.externs.is_empty()
+            && self
+                .unstable_flags
+                .iter()
+                .any(|flag| flag == "ohm-early-metadata")
+    }
+
     /// Path of the Cargo-facing rustc dep-info output for this invocation.
     ///
     /// Cargo's normal invocation uses `<out-dir>/<crate><extra>.d`. Explicit

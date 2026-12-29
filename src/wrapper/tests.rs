@@ -13341,6 +13341,33 @@ fn a_compile_that_reports_its_dep_info_is_stopped_on_a_hit() {
 }
 
 #[test]
+fn ohm_metadata_first_compiles_cannot_be_stopped_for_a_cache_hit() {
+    let can_stop = |extra: &[&str]| {
+        let mut argv = vec![
+            "rustc",
+            "--crate-name",
+            "x",
+            "src/lib.rs",
+            "--crate-type",
+            "lib",
+            "--emit=dep-info,metadata",
+            "--error-format=json",
+            "--json=artifacts",
+        ];
+        argv.extend(extra);
+        let args = RustcArgs::parse(&argv.iter().map(|a| a.to_string()).collect::<Vec<_>>())
+            .unwrap();
+        stop_on_hit_allowed(&args)
+    };
+    let dependency = ["--extern", "dep=libdep.rmeta"];
+    for early in [&["-Zohm-early-metadata"][..], &["-Z", "ohm-early-metadata"]] {
+        assert!(!can_stop(&[early, &dependency].concat()));
+        assert!(can_stop(early));
+    }
+    assert!(can_stop(&dependency));
+}
+
+#[test]
 fn a_rederivation_never_waits_on_a_discovery_flight() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = test_config(dir.path().join("cache"));
