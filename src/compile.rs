@@ -602,19 +602,17 @@ fn capture_rustc_stderr_with(
             .as_ref()
             .and_then(|message| message.get("emit"))
             .and_then(|emit| emit.as_str());
-        // rustc writes dep-info right after expansion, long before metadata,
-        // so nothing has reached Cargo yet when the caller decides.
+        // Normally dep-info comes before metadata. If Cargo may already
+        // have the metadata, this compile owns its outputs and must finish.
+        // Do not ask the stop callback: it could commit to restoring a hit.
         if emit == Some("dep-info") {
-            if let Some(decide) = on_dep_info.as_deref_mut() {
+            if let Some(decide) = on_dep_info.as_deref_mut()
+                && !metadata_sink.as_ref().is_some_and(|sink| sink.attempted)
+            {
                 // A compile that must be frozen to be stopped is only asked
                 // about when it could be; otherwise it runs on and keys after.
                 let suspended = crate::compile_freeze::Suspended::new(freeze);
                 if (freeze.is_none() || suspended.is_some()) && !decide() {
-                    if metadata_sink.as_ref().is_some_and(|sink| sink.attempted) {
-                        return Err(io::Error::other(
-                            "cannot stop rustc after metadata delivery was attempted",
-                        ));
-                    }
                     if let Some(suspended) = suspended {
                         suspended.keep();
                     }
@@ -1505,64 +1503,43 @@ fi
         }
     }
 
-    #[cfg(unix)]
     #[test]
-    fn a_dep_info_stop_after_metadata_delivery_is_an_error_not_a_cache_hit() {
+    fn a_late_cache_hit_cannot_stop_a_compile_after_metadata_delivery() {
         let dep_info =
             b"{\"$message_type\":\"artifact\",\"artifact\":\"foo.d\",\"emit\":\"dep-info\"}\n";
         let metadata = b"{\"$message_type\":\"artifact\",\"artifact\":\"libfoo.rmeta\",\"emit\":\"metadata\"}\n";
-        for case in [
-            "immediate-out-of-order",
-            "gated-repeated",
-            "gated-unexposed",
-        ] {
-            let repeated = case == "gated-repeated";
+        let diagnostic = b"diagnostic after dep-info\n";
+        for repeated in [false, true] {
             let input = if repeated {
-                [dep_info.as_slice(), metadata, dep_info].concat()
+                [dep_info.as_slice(), metadata, dep_info, diagnostic].concat()
             } else {
-                [metadata.as_slice(), dep_info].concat()
+                [metadata.as_slice(), dep_info, diagnostic].concat()
             };
-            let mut child = Command::new("sh")
-                .args(["-c", "exec sleep 30"])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::null())
-                .invocation_spawn()
-                .unwrap();
-            let stdout = child.stdout.take().unwrap();
             let mut writer = Vec::new();
             let mut ready = || true;
-            let mut sink = if case == "immediate-out-of-order" {
-                MetadataSink::immediate(&mut writer)
-            } else {
+            let mut sink = if repeated {
                 MetadataSink::after_dep_info(&mut writer, &mut ready)
+            } else {
+                MetadataSink::immediate(&mut writer)
             };
-            let mut asked = 0;
+            let mut asked = false;
             let mut stop = || {
-                asked += 1;
-                repeated && asked == 1
+                let continue_compile = repeated && !asked;
+                asked = true;
+                continue_compile
             };
-            let result = capture_rustc_output_with(
-                &mut child,
-                stdout,
+            let captured = capture_rustc_stderr_with(
                 input.as_slice(),
                 Some(&mut sink),
                 Some(&mut stop),
-                false,
-            );
-            if case == "gated-unexposed" {
-                assert!(result.unwrap().2.stopped);
-                assert!(!sink.attempted);
-                assert!(writer.is_empty());
-            } else {
-                let error = result
-                    .err()
-                    .expect("a visible attempt cannot stop on a hit");
-                assert!(error.is::<MetadataMayBeVisible>());
-                assert!(format!("{error:#}").contains("cannot stop rustc after metadata"));
-                assert_eq!(writer, metadata);
-            }
-            assert!(child.try_wait().unwrap().is_some(), "compiler was reaped");
+                None,
+            )
+            .unwrap();
+            assert!(!captured.stopped);
+            assert_eq!(writer, metadata);
+            assert_eq!(captured.verbatim, input);
+            assert!(captured.undelivered.ends_with(diagnostic));
+            assert!(!captured.undelivered.windows(metadata.len()).any(|w| w == metadata));
         }
     }
 
