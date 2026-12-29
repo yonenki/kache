@@ -17710,6 +17710,24 @@ fn test_parse_dep_info_empty() {
 }
 
 #[test]
+fn ohm_dep_info_keeps_non_root_sources_in_the_key() {
+    let input = concat!(
+        "# ohm-raw-checksum-paths-v2\r\n",
+        "# env-dep:CFG=value: with colon\r\n",
+        "#crate.d: src/lib.rs src/observation.rs\r\n",
+        "src/observation.rs:\r\n",
+        "# checksum:blake3=00 file_len:1 src/lib.rs\r\n",
+    );
+    assert_eq!(
+        parse_dep_info(input),
+        [
+            std::path::PathBuf::from("src/lib.rs"),
+            std::path::PathBuf::from("src/observation.rs"),
+        ]
+    );
+}
+
+#[test]
 fn test_parse_dep_info_single_file() {
     let input = "deps.d: src/main.rs\n";
     let files = parse_dep_info(input);
