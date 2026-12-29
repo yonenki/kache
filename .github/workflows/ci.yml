@@ -34,11 +34,11 @@ jobs:
           set -euo pipefail
           if [[ "$MODE" == upstream ]]; then
             base=ffef3f179c62b7c335b8907b4944e6d26f48f00f
-            head=89284e43
+            head=904a385e
             patch="$RUNNER_TEMP/reproducer.patch"
             git diff "$base" "$head" -- src/cache_key/tests.rs src/wrapper/tests.rs > "$patch"
-            git diff "$base" "$head" -- crates/kache-store/src/link.rs src/extra_inputs.rs |
-              awk '/^diff / {skip=0} /^@@ / {skip=($2 ~ /^-[12][0-9][0-9][0-9],/)} !skip' >> "$patch"
+            git diff "$base" "$head" -- crates/kache-store/src/link.rs src/extra_inputs.rs src/compile.rs |
+              awk '/^diff / {skip=0; compile=($NF=="b/src/compile.rs")} /^@@ / {skip=(-$2 < (compile ? 1000 : 4000))} !skip' >> "$patch"
             git checkout --detach "$base"
             git apply "$patch"
           else
@@ -61,6 +61,7 @@ jobs:
           check ohm_dep_info_keeps_non_root_sources_in_the_key -p kache --lib
           check dep_info_codec_treats_hash_and_windows_drive_colons_as_literals -p kache --lib
           check ohm_metadata_first_compiles_cannot_be_stopped_for_a_cache_hit -p kache --lib
+          check a_late_cache_hit_cannot_stop_a_compile_after_metadata_delivery -p kache --lib
 
   real-ohm:
     name: Windows Ohm 1.100 (${{ matrix.mode }})
@@ -88,3 +89,4 @@ jobs:
           cargo build --locked -p kache --bin kache --bin kache-engine
           if ($LASTEXITCODE) { throw 'Kache build failed' }
           & $script -Kache (Resolve-Path target/debug/kache.exe).Path -Mode $env:MODE
+          & $script -Kache (Resolve-Path target/debug/kache.exe).Path -Mode $env:MODE -NamedDependency
