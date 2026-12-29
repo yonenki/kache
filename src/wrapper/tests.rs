@@ -13360,11 +13360,22 @@ fn ohm_metadata_first_compiles_cannot_be_stopped_for_a_cache_hit() {
         stop_on_hit_allowed(&args)
     };
     let dependency = ["--extern", "dep=libdep.rmeta"];
-    for early in [&["-Zohm-early-metadata"][..], &["-Z", "ohm-early-metadata"]] {
+    for early in [
+        &["-Zohm-early-metadata"][..],
+        &["-Z", "ohm-early-metadata"],
+        &["-Zohm-early-metadata=yes"],
+        &["-Zohm_early_metadata=on"],
+    ] {
         assert!(!can_stop(&[early, &dependency].concat()));
+        assert!(!can_stop(&[early, &["-Lcrate=deps"]].concat()));
+        assert!(!can_stop(&[early, &["-L", "deps"]].concat()));
+        assert!(can_stop(&[early, &["-Lnative=deps"]].concat()));
         assert!(can_stop(early));
     }
     assert!(can_stop(&dependency));
+    assert!(can_stop(
+        &[&dependency[..], &["-Zohm-early-metadata", "-Zohm-early-metadata=no"]].concat()
+    ));
 }
 
 #[test]
