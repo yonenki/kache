@@ -1917,7 +1917,7 @@ pub fn rebase_depinfo_content(content: &str, from: &Path, to: &Path) -> Option<S
     }
     let mut from_prefixes = depinfo_prefixes_for_path(from, DepInfoMode::Relativize, cfg!(windows));
     let to_prefixes = depinfo_prefixes_for_path(to, DepInfoMode::Expand, cfg!(windows));
-    let (outputs, _) = content.lines().next()?.split_once(": ")?;
+    let outputs = kache_format::first_dep_info_rule(content)?.targets;
     if cfg!(windows) {
         let spelled = from_prefixes
             .iter()
@@ -4222,6 +4222,27 @@ mod tests {
             rebase_depinfo_content("out: __kache_root__/untrusted.rs\n", &from, &to),
             None
         );
+    }
+
+    #[test]
+    fn ohm_dep_info_rebases_seeded_targets_without_changing_checksum_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("donor");
+        let to = dir.path().join("consumer");
+        let dep_info = |target: &str| {
+            format!(
+                "# ohm-raw-checksum-paths-v2\r\n\
+                 # env-dep:CFG=value: with colon\r\n\
+                 {}: registry/src/lib.rs\r\n\
+                 registry/src/lib.rs:\r\n\
+                 # checksum:blake3=00 file_len:1 registry/src/lib.rs\r\n",
+                escape_depinfo_make_path(target)
+            )
+        };
+        let donor_output = from.join("lib.rlib");
+        let input = dep_info(donor_output.to_str().unwrap());
+        let expected = dep_info(&expanded_depinfo_path(&to, "lib.rlib"));
+        assert_eq!(rebase_depinfo_content(&input, &from, &to), Some(expected));
     }
 
     #[cfg(unix)]
